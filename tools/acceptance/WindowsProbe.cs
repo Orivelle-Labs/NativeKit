@@ -79,7 +79,10 @@ namespace NativeKit.Acceptance
             // OS handle-count limit while sharing a single monotonic deadline.
             var clock = Stopwatch.StartNew();
             foreach (var target in targets)
-                if (!Exited(target.process, Remaining(clock, timeoutMs))) return "timeout";
+            {
+                int left = Remaining(clock, timeoutMs);
+                if (left == 0 || !Exited(target.process, left)) return "timeout";
+            }
             return "ok";
         }
 
@@ -108,29 +111,37 @@ namespace NativeKit.Acceptance
         private IntPtr Sample(IntPtr previous, Stopwatch clock, int timeoutMs)
         {
             var windows = new List<IntPtr>();
-            if (!EnumWindows((window, unused) =>
+            bool completed = EnumWindows((window, unused) =>
             {
                 if (GetWindowThreadProcessId(window, out int owner) != 0 && owner == id)
                     windows.Add(window);
-                return true;
-            }, IntPtr.Zero)) throw new InvalidOperationException();
+                return Remaining(clock, timeoutMs) > 0;
+            }, IntPtr.Zero);
+            if (!completed && Remaining(clock, timeoutMs) > 0) throw new InvalidOperationException();
 
             // A z-order change must not invalidate an otherwise stable window.
             if (windows.Remove(previous)) windows.Insert(0, previous);
             foreach (IntPtr window in windows)
             {
+                if (Remaining(clock, timeoutMs) == 0) break;
                 if (!Visible(window)) continue;
                 int left = Remaining(clock, timeoutMs);
                 if (left == 0 || Exited(process, 0)) break;
                 const uint WmNull = 0, Block = 1, AbortIfHung = 2, ErrorOnExit = 32;
+                SetLastError(0); // An aborted send need not set an error code.
                 IntPtr sent = SendMessageTimeoutW(window, WmNull, IntPtr.Zero, IntPtr.Zero,
                     Block | AbortIfHung | ErrorOnExit, Math.Min(100, left), out _);
                 if (sent != IntPtr.Zero)
                 {
                     if (Visible(window)) return window;
                 }
-                else if (Marshal.GetLastWin32Error() == 5) // ERROR_ACCESS_DENIED
-                    throw new UnauthorizedAccessException();
+                else
+                {
+                    const int InvalidWindow = 1400, Timeout = 1460;
+                    int error = Marshal.GetLastWin32Error();
+                    if (error != 0 && error != InvalidWindow && error != Timeout && !Exited(process, 0))
+                        throw new InvalidOperationException();
+                }
             }
             return IntPtr.Zero;
         }
@@ -138,7 +149,9 @@ namespace NativeKit.Acceptance
         private bool Visible(IntPtr window)
         {
             const int Cloaked = 14; // DWMWA_CLOAKED
-            return GetWindowThreadProcessId(window, out int owner) != 0 && owner == id &&
+            // Same-thread window procedures run inline without a timeout.
+            uint thread = GetWindowThreadProcessId(window, out int owner);
+            return thread != 0 && owner == id && thread != GetCurrentThreadId() &&
                 IsWindowVisible(window) && !IsIconic(window) &&
                 GetWindowRect(window, out Rect rect) && rect.Right > rect.Left && rect.Bottom > rect.Top &&
                 MonitorFromWindow(window, 0) != IntPtr.Zero &&
@@ -153,6 +166,10 @@ namespace NativeKit.Acceptance
         private static extern SafeProcessHandle OpenProcess(uint access, bool inherit, int id);
         [DllImport("kernel32.dll")]
         private static extern int GetProcessId(SafeProcessHandle process);
+        [DllImport("kernel32.dll")]
+        private static extern uint GetCurrentThreadId();
+        [DllImport("kernel32.dll")]
+        private static extern void SetLastError(uint error);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
         private static extern bool QueryFullProcessImageNameW(
             SafeProcessHandle process, int flags, StringBuilder path, ref int size);

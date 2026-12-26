@@ -38,7 +38,8 @@ function Wait-NativeWindow {
 function Wait-NativeExit {
     param([object[]]$Targets, $TimeoutMs)
 
-    if (-not $IsWindows -or $null -eq $Targets -or $TimeoutMs -isnot [int]) {
+    if (-not $IsWindows -or $null -eq $Targets -or $Targets.Length -eq 0 -or
+        $TimeoutMs -isnot [int]) {
         return @{ status = 'failed'; code = 'invalid_input' }
     }
     foreach ($target in $Targets) {
@@ -47,7 +48,8 @@ function Wait-NativeExit {
         }
     }
     try {
-        $code = [NativeKit.Acceptance.NativeTarget]::WaitExit($Targets, $TimeoutMs)
+        $instances = [NativeKit.Acceptance.NativeTarget[]]$Targets
+        $code = [NativeKit.Acceptance.NativeTarget]::WaitExit($instances, $TimeoutMs)
     } catch {
         $code = 'probe_failed'
     }
