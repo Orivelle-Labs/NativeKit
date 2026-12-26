@@ -30,6 +30,13 @@ function validate(document, build, sealed) {
   const ids = new Set();
   const names = new Set();
   const directories = new Set();
+  function reserve(path) {
+    // Lowercase first so ẞ and ß both expand to SS. Use locale-independent
+    // mappings only for collisions; inventory lookups keep the original NFC path.
+    const key = path.toLowerCase().toUpperCase().normalize('NFC');
+    requireCheck(!names.has(key));
+    names.add(key);
+  }
   for (const file of files) {
     fields(file, sealed ? ['id', 'path', 'bytes', 'sha256'] : ['id', 'path'], ['pe']);
     requireCheck(validToken(file.id) && !ids.has(file.id));
@@ -38,12 +45,10 @@ function validate(document, build, sealed) {
     for (let i = 1; i < parts.length; ++i) {
       const parent = parts.slice(0, i).join('/');
       if (directories.has(parent)) continue;
+      reserve(parent);
       directories.add(parent);
-      requireCheck(!names.has(parent.toUpperCase()));
-      names.add(parent.toUpperCase());
     }
-    requireCheck(!names.has(file.path.toUpperCase()));
-    names.add(file.path.toUpperCase());
+    reserve(file.path);
     if (sealed) {
       requireCheck(Number.isSafeInteger(file.bytes) && file.bytes >= 0 && isDigest(file.sha256));
     }

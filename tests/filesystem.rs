@@ -127,6 +127,51 @@ fn abandoning_or_rejecting_a_stage_does_not_publish_or_leak_it() {
 }
 
 #[test]
+fn staging_names_are_never_publication_targets() {
+    let (root, dir) = Root::new("reserved");
+    let staging_name = format!(".nativekit-{}-0.tmp", std::process::id());
+    let names = [
+        staging_name.clone(),
+        staging_name.to_ascii_uppercase(),
+        staging_name.replace('k', "K"),
+        ".NativeKit-state".into(),
+    ];
+    for options in [WriteOptions::default(), REPLACE] {
+        for name in &names {
+            assert_eq!(
+                dir.create_new(name).unwrap_err().kind(),
+                ErrorKind::InvalidInput
+            );
+            assert_eq!(
+                dir.open_checked(name).unwrap_err().kind(),
+                ErrorKind::InvalidInput
+            );
+            let error = dir.atomic_write(name, b"partial", options).unwrap_err();
+            assert!(matches!(error, WriteError::BeforePublish(_)));
+            assert_eq!(error.io_error().kind(), ErrorKind::InvalidInput);
+            assert!(root.names().is_empty());
+
+            let mut stage = dir.stage().unwrap();
+            stage.write_all(b"stream").unwrap();
+            let error = stage.publish(name, options).unwrap_err();
+            assert!(matches!(error, WriteError::BeforePublish(_)));
+            assert_eq!(error.io_error().kind(), ErrorKind::InvalidInput);
+            assert!(root.names().is_empty());
+        }
+        let mut stage = dir.stage().unwrap();
+        let live = root.names().pop().unwrap();
+        stage.write_all(b"stream").unwrap();
+        let error = stage
+            .publish(live.file_name().unwrap(), options)
+            .unwrap_err();
+        assert_eq!(error.io_error().kind(), ErrorKind::InvalidInput);
+        assert!(root.names().is_empty());
+    }
+    dir.atomic_write(".nativekit.json", b"ok", REPLACE).unwrap();
+    assert_eq!(fs::read(root.0.join(".nativekit.json")).unwrap(), b"ok");
+}
+
+#[test]
 fn concurrent_no_replace_has_one_winner() {
     let (root, _dir) = Root::new("contend");
     let gate = Arc::new(Barrier::new(2));
@@ -272,12 +317,20 @@ fn private_and_trusted_writers_have_distinct_permission_checks() {
 #[cfg(unix)]
 #[test]
 fn swapped_staging_name_is_neither_published_nor_cleaned_up() {
+    use std::os::unix::fs::OpenOptionsExt;
+
     let (root, dir) = Root::new("swap");
     let mut stage = dir.stage().unwrap();
     stage.write_all(b"expected").unwrap();
     let original = &root.names()[0];
     fs::rename(original, root.0.join("moved")).unwrap();
-    dir.create_new(original.file_name().unwrap())
+    // A separate writer can still create a policy-compliant file outside
+    // NativeKit, even though the public API reserves staging names.
+    fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(original)
         .unwrap()
         .write_all(b"different")
         .unwrap();

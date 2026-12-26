@@ -1,3 +1,4 @@
 /target/
 /.local/
+/.worktrees/
 .DS_Store
