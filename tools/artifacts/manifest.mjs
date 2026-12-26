@@ -2,32 +2,12 @@ import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open, opendir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { CheckError, fields, isDigest, RECEIPT, requireCheck, validatePE, validToken } from '../contracts.mjs';
 import { readPE } from './pe.mjs';
 
 const PLAN = 'nativekit.plan/v1';
 const MANIFEST = 'nativekit.manifest/v1';
-const token = /^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,127}$/;
-const validToken = s => typeof s === 'string' && token.test(s);
-const isDigest = s => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s);
 const statOptions = { bigint: true };
-
-class CheckError extends Error {
-  constructor(code, id) {
-    super(code);
-    this.code = code;
-    this.id = id;
-  }
-}
-
-function requireCheck(ok, code = 'invalid_input', id) {
-  if (!ok) throw new CheckError(code, id);
-}
-
-function fields(value, required, optional = []) {
-  requireCheck(value && typeof value === 'object' && !Array.isArray(value) &&
-    required.every(key => Object.hasOwn(value, key)) &&
-    Object.keys(value).every(key => required.includes(key) || optional.includes(key)));
-}
 
 // Paths are relative, portable names, never expressions or archive extraction rules.
 function components(path) {
@@ -67,12 +47,7 @@ function validate(document, build, sealed) {
     if (sealed) {
       requireCheck(Number.isSafeInteger(file.bytes) && file.bytes >= 0 && isDigest(file.sha256));
     }
-    if (Object.hasOwn(file, 'pe')) {
-      fields(file.pe, sealed ? ['machine', 'subsystem', 'format'] : ['machine', 'subsystem']);
-      requireCheck(['x86', 'x64', 'arm64'].includes(file.pe.machine) &&
-        ['gui', 'console'].includes(file.pe.subsystem));
-      if (sealed) requireCheck(file.pe.format === (file.pe.machine === 'x86' ? 'PE32' : 'PE32+'));
-    }
+    if (Object.hasOwn(file, 'pe')) validatePE(file.pe, sealed);
   }
   return directories;
 }
@@ -160,7 +135,7 @@ async function scan(directory, document, build, sealed) {
 function receipt(build, error) {
   const failed = error instanceof CheckError;
   return {
-    schema: 'nativekit.receipt/v1', kind: 'artifacts',
+    schema: RECEIPT, kind: 'artifacts',
     build: validToken(build) ? build : null,
     status: failed ? 'failed' : 'passed', code: failed ? error.code : 'ok',
     ...(failed && error.id && { id: error.id }),

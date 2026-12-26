@@ -11,6 +11,12 @@ $params = @{
     ArtifactId = 'setup'
 }
 ConvertTo-NativeReceipt @params
+$params.Result = @{ status = 'passed'; code = 'ok' }
+ConvertTo-NativeReceipt @params
+$params.Id = 'shutdown'
+ConvertTo-NativeReceipt @params
+$params.Result = @{ status = 'failed'; code = 'exit_code_mismatch' }
+ConvertTo-NativeReceipt @params
 
 function Assert-Rejected {
     try { $null = ConvertTo-NativeReceipt @params } catch { return }

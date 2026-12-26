@@ -10,7 +10,8 @@ if ($Child) {
     } finally {
         $release.Dispose()
     }
-    return
+    # This is a real exit code as well as Windows' STILL_ACTIVE sentinel.
+    exit 259
 }
 
 Add-Type -AssemblyName System.Windows.Forms

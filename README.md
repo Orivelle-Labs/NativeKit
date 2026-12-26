@@ -16,7 +16,7 @@ NativeKit 是一个按需启用的跨平台 Rust 原生应用基础库。桌面�
 
 `geometry` 和 `locking` 可一起使用，仍然没有第三方依赖。`filesystem` 在 macOS 和 Linux 上只引入 `libc`，在 Windows 上使用 `windows-sys`。`protection` 使用 `zeroize`，在 Windows 上复用同一套系统绑定。
 
-构建和测试阶段可单独使用[文件清单验证与 Windows 原生验收工具](docs/verification.md)，检查交付文件是否与构建一致、窗口能否响应、指定进程是否已退出。这些工具无需安装第三方包，也不会被链接进应用。
+构建和测试阶段可单独使用[文件清单验证与 Windows 原生验收工具](docs/verification.md)。它们能核对交付文件、窗口响应和进程退出码，还能确认所有必需检查都针对同一构建的同一文件。工具无需安装第三方包，也不会被链接进应用。
 
 ## 从一个功能开始
 

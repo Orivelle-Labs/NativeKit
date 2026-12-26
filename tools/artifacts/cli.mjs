@@ -1,4 +1,4 @@
-import { lstat, readFile } from 'node:fs/promises';
+import { readJson } from '../input.mjs';
 import { failure, snapshot, verify } from './manifest.mjs';
 
 const [command, build, directory, input, ...extra] = process.argv.slice(2);
@@ -9,16 +9,7 @@ async function run() {
     return failure(build);
   }
   try {
-    const info = await lstat(input);
-    if (!info.isFile() || info.size > 8 * 1024 * 1024) return failure(build);
-    let document;
-    try {
-      const decoder = new TextDecoder('utf-8', { fatal: true });
-      document = JSON.parse(decoder.decode(await readFile(input)));
-    } catch (error) {
-      if (error instanceof SyntaxError || error instanceof TypeError) return failure(build);
-      throw error;
-    }
+    const document = await readJson(input);
     return await (command === 'snapshot' ? snapshot : verify)(directory, document, build);
   } catch (error) {
     return failure(build, error);
