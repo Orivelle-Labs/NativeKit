@@ -131,6 +131,34 @@ test('rejects nonportable or conflicting names and malformed manifests before to
   failed(await verify(absent, { ...data, files: [valid] }, build), 'io_error');
 });
 
+test('rejects Unicode case collisions in file and directory names before reading either tree', async () => {
+  const absent = join(root, 'nonexistent');
+  for (const paths of [
+    ['straße', 'STRAẞE'], ['ß', 'SS'], ['ßẞ', 'SSß'], ['İ', 'i\u0307'],
+    ['bin/Maße/report', 'bin/MAẞE/different'], ['Maße', 'MAẞE/data'], ['Maße/data', 'MAẞE'],
+  ]) {
+    const files = paths.map((path, i) => ({ id: String(i), path }));
+    await assert.rejects(snapshot(absent, { ...plan, files }, build), { code: 'invalid_input' });
+    const sealed = files.map(file => ({ ...file, bytes: 0, sha256: 'a'.repeat(64) }));
+    failed(await verify(absent, { schema: 'nativekit.manifest/v1', build, files: sealed }, build), 'invalid_input');
+  }
+});
+
+test('uses original NFC spellings when matching a valid Unicode inventory', async t => {
+  await mkdir(root, { recursive: true });
+  const dir = await mkdtemp(join(root, 'case test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const paths = ['目录/Maße', '目录/Maße-2', '另一个目录/MAẞE'];
+  const files = paths.map((path, i) => ({ id: String(i), path }));
+  for (const parent of ['目录', '另一个目录']) await mkdir(join(dir, parent));
+  for (const path of paths) await writeFile(join(dir, path), 'same bytes');
+  const manifest = await snapshot(dir, { ...plan, files }, build);
+  assert.deepEqual(manifest.files.map(file => file.path), paths);
+  assert.equal((await verify(dir, manifest, build)).status, 'passed');
+  manifest.files[0].path = '目录/MAẞE';
+  failed(await verify(dir, manifest, build), 'inventory_mismatch');
+});
+
 test('CLI emits one JSON document, never runs the input, and returns nonzero on failure', async t => {
   const { base, staged, delivered, manifest } = await example(t);
   const input = join(base, 'private spec.json');
