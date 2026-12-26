@@ -5,8 +5,10 @@ import { cp, link, mkdir, mkdtemp, open, rename, rm, symlink, writeFile } from '
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { verifyReceipts } from '../acceptance/receipts.mjs';
 import { snapshot, verify } from '../artifacts/manifest.mjs';
 import { readPE } from '../artifacts/pe.mjs';
+import { readJson } from '../input.mjs';
 import { makePE } from './fixtures/pe.mjs';
 
 const root = fileURLToPath(new URL('../../target/', import.meta.url));
@@ -154,18 +156,28 @@ test('CLI emits one JSON document, never runs the input, and returns nonzero on 
 // Pass a real verification result through the other runtime as JSON on stdin.
 if (process.platform === 'win32') {
   test('binds a native observation to only the selected file in the same successful build', async t => {
-    const { delivered, manifest } = await example(t);
+    const { base, delivered, manifest } = await example(t);
     const checked = await verify(delivered, manifest, build);
     const script = fileURLToPath(new URL('./fixtures/receipt.ps1', import.meta.url));
     const run = spawnSync('pwsh.exe', ['-NoProfile', '-NonInteractive', '-File', script], {
       encoding: 'utf8', input: JSON.stringify(checked), timeout: 30000,
     });
     assert.equal(run.status, 0, run.stderr);
-    assert.deepEqual(JSON.parse(run.stdout), {
+    const log = join(base, 'observations.jsonl');
+    await writeFile(log, run.stdout);
+    const receipts = await readJson(log, 'jsonl');
+    assert.equal(receipts.length, 4);
+    const [timeout, window, shutdown, mismatch] = receipts;
+    assert.deepEqual(timeout, {
       schema: 'nativekit.receipt/v1', kind: 'acceptance', build, id: 'window',
       status: 'failed', code: 'timeout', artifactId: 'setup',
       artifactSha256: manifest.files[0].sha256,
     });
+    const expected = { build, artifactId: 'setup', checks: ['window', 'shutdown'] };
+    assert.equal(verifyReceipts(expected, checked, [window, shutdown]).status, 'passed');
+    assert.equal(verifyReceipts(expected, checked, [timeout, shutdown]).code, 'check_failed');
+    assert.equal(mismatch.code, 'exit_code_mismatch');
+    assert.equal(verifyReceipts(expected, checked, [window, mismatch]).code, 'check_failed');
   });
 }
 
