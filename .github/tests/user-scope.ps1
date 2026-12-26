@@ -21,6 +21,7 @@ if ($ExpectedSid) {
     try {
         [void] $dpapi::Unprotect($other, $purpose, $scope)
     } catch [Security.Cryptography.CryptographicException] {
+        Write-Output 'Verified second profile and denied foreign record'
         exit 0
     }
     throw 'A second local account opened the original record'
@@ -48,13 +49,37 @@ try {
     if ($user.SID.Value -notin (Get-LocalGroupMember -Group $group).SID.Value) {
         Add-LocalGroupMember -Group $group -Member $user
     }
-    $credential = [PSCredential]::new("$env:COMPUTERNAME\$name", $password)
-    $arguments = "-NoProfile -NonInteractive -File `"$PSCommandPath`" -ExpectedSid $($user.SID.Value) -Record $([Convert]::ToBase64String($blob))"
-    $child = Start-Process -FilePath "$PSHOME\powershell.exe" -ArgumentList $arguments -Credential $credential -LoadUserProfile -UseNewEnvironment -WorkingDirectory $env:SystemRoot -Wait -PassThru
-    if ($child.ExitCode -ne 0) { throw "Second profile check failed ($($child.ExitCode))" }
+    # Leave the environment block unset so Windows builds it from the new
+    # profile. A machine-only environment can fail before PowerShell starts.
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = "$PSHOME\powershell.exe"
+    $start.Arguments = "-NoProfile -NonInteractive -File `"$PSCommandPath`" -ExpectedSid $($user.SID.Value) -Record $([Convert]::ToBase64String($blob))"
+    $start.UserName = $name
+    $start.Domain = $env:COMPUTERNAME
+    $start.Password = $password
+    $start.LoadUserProfile = $true
+    $start.WorkingDirectory = $env:SystemRoot
+    $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $child = [Diagnostics.Process]::Start($start)
+    try {
+        $output = $child.StandardOutput.ReadToEndAsync()
+        $errors = $child.StandardError.ReadToEndAsync()
+        if (-not $child.WaitForExit(60000)) {
+            $child.Kill()
+            throw 'Second profile timed out'
+        }
+        if ($child.ExitCode -ne 0 -or $output.Result.Trim() -ne 'Verified second profile and denied foreign record') {
+            throw "Second profile check failed ($($child.ExitCode)). $($errors.Result)"
+        }
+    } finally {
+        $child.Dispose()
+    }
 } finally {
     Remove-LocalUser -SID $user.SID
     $password.Dispose()
+    if (Get-LocalUser | Where-Object SID -eq $user.SID) { throw 'Test account still exists' }
+    Write-Host 'Verified temporary account removal.'
 }
-if (Get-LocalUser | Where-Object SID -eq $user.SID) { throw 'Test account still exists' }
 Write-Host 'Both profiles passed their own controls. Cross-user access was denied. Test account removed.'
