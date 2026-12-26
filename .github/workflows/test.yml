@@ -48,6 +48,13 @@ jobs:
           tree=$(cargo tree --locked --edges normal --prefix none --features geometry,locking)
           echo "$tree"
           test "$(echo "$tree" | wc -l)" -eq 1
+          cargo tree --locked --edges normal --prefix none --all-features |
+            while read -r name rest; do
+              case "$name" in
+                orivelle-native|libc|windows-sys|windows-link|zeroize) ;;
+                *) echo "New runtime dependency needs review: $name $rest"; exit 1 ;;
+              esac
+            done
       - name: Run native tests and examples
         run: cargo test --locked --all-features
       - name: Check public documentation

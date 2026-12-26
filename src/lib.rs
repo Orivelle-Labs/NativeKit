@@ -16,3 +16,8 @@ pub mod geometry;
 pub mod locking;
 #[cfg(feature = "protection")]
 pub mod protection;
+
+// Compile the public quick start with the same crate that consumers link.
+#[cfg(all(doctest, feature = "geometry"))]
+#[doc = include_str!("../README.md")]
+mod quick_start {}

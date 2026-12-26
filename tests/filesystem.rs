@@ -49,6 +49,32 @@ const REPLACE: WriteOptions = WriteOptions {
     durability: Durability::Data,
 };
 
+#[cfg(feature = "locking")]
+#[test]
+fn a_stable_checked_lock_file_can_guard_multiple_publications() {
+    use orivelle_native::locking::{LockMode, TryLockError, try_lock};
+    let (root, dir) = Root::new("guard");
+    let file = dir.create_new("writer.lock").unwrap();
+    let id = identity(&file).unwrap();
+    let guard = try_lock(file, LockMode::Exclusive).unwrap();
+    dir.atomic_write("state", b"first", REPLACE).unwrap();
+    let next = || {
+        try_lock(
+            dir.open_checked("writer.lock").unwrap(),
+            LockMode::Exclusive,
+        )
+    };
+    assert!(matches!(next(), Err(TryLockError::WouldBlock)));
+    dir.atomic_write("state", b"second", REPLACE).unwrap();
+    guard.unlock().unwrap();
+    let _second = next().unwrap();
+    assert_eq!(
+        identity(&dir.open_checked("writer.lock").unwrap()).unwrap(),
+        id
+    );
+    assert_eq!(fs::read(root.0.join("state")).unwrap(), b"second");
+}
+
 #[test]
 fn no_clobber_preserves_bytes_and_replacement_changes_file_identity() {
     let (root, dir) = Root::new("replace");

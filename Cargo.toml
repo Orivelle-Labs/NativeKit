@@ -29,7 +29,6 @@ filesystem = [
     "windows-sys/Win32_Security_Authorization",
     "windows-sys/Win32_Storage_FileSystem",
     "windows-sys/Win32_System_IO",
-    "windows-sys/Win32_System_Ioctl",
     "windows-sys/Win32_System_SystemServices",
     "windows-sys/Win32_System_Threading",
 ]
@@ -39,6 +38,10 @@ zeroize = { version = "1.8.2", default-features = false, features = ["alloc"], o
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", optional = true }
+
+# Only the junction fixture needs the device control constants.
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_System_Ioctl"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 libc = { version = "0.2.189", optional = true }
