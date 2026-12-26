@@ -262,3 +262,22 @@ fn swapped_staging_name_is_neither_published_nor_cleaned_up() {
     assert!(!root.0.join("destination").exists());
     assert_eq!(fs::read(original).unwrap(), b"different");
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn darwin_extended_acl_is_checked_in_addition_to_posix_mode() {
+    let (root, dir) = Root::new("acl");
+    dir.create_new("empty").unwrap();
+    // This fixture is empty and under a private directory. A deny-only ACL
+    // suffices to check our fail-closed handling of unsupported ACLs.
+    let result = std::process::Command::new("/bin/chmod")
+        .args(["+a", "everyone deny execute"])
+        .arg(root.0.join("empty"))
+        .status()
+        .unwrap();
+    assert!(result.success());
+    assert_eq!(
+        dir.open_checked("empty").unwrap_err().kind(),
+        ErrorKind::PermissionDenied
+    );
+}

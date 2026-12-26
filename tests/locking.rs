@@ -134,6 +134,51 @@ fn cross_process_locking() {
             Err(error) => panic!("lock survived process exit: {error}"),
         }
     }
+
+    // A pre-existing process can use the OS API without depending on this
+    // crate. Check the same byte range across processes with the bindings
+    // already enabled by the filesystem feature.
+    #[cfg(all(
+        feature = "filesystem",
+        any(windows, target_os = "macos", target_os = "linux")
+    ))]
+    {
+        let native = fixture.open();
+        lock_native(&native);
+        probe(LockMode::Shared, BUSY);
+        probe(LockMode::Exclusive, BUSY);
+    }
+}
+
+#[cfg(all(feature = "filesystem", any(target_os = "linux", target_os = "macos")))]
+fn lock_native(file: &File) {
+    use std::os::fd::AsRawFd;
+    // SAFETY: The file owns a live descriptor throughout the call.
+    let status = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    assert_eq!(status, 0, "{}", std::io::Error::last_os_error());
+}
+
+#[cfg(all(feature = "filesystem", windows))]
+fn lock_native(file: &File) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx,
+    };
+    use windows_sys::Win32::System::IO::OVERLAPPED;
+    let mut offset = OVERLAPPED::default();
+    // SAFETY: The file is synchronous, the offset is live, and no buffer
+    // outlives the call. Closing the native handle releases the range.
+    let ok = unsafe {
+        LockFileEx(
+            file.as_raw_handle(),
+            LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+            0,
+            u32::MAX,
+            u32::MAX,
+            &mut offset,
+        )
+    };
+    assert_ne!(ok, 0, "{}", std::io::Error::last_os_error());
 }
 
 #[cfg(windows)]

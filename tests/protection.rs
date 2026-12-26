@@ -49,6 +49,50 @@ fn no_plaintext_fallback() {
     );
 }
 
+// An independent implementation checks the on-disk format in both directions.
+// Only synthetic data crosses the process boundary. Windows PowerShell ships
+// with the Windows targets running this test. The library never launches it.
+#[cfg(windows)]
+#[test]
+fn windows_current_user_records_interoperate_without_an_envelope() {
+    use std::path::PathBuf;
+    use std::process::Command;
+    let context = [0u8, 127, 255, 3];
+    let message = [23u8; 32];
+    let protected = seal(&context, &message, LIMITS).unwrap();
+    let shell = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+        .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+    let result = Command::new(shell)
+        .args(["-NoProfile", "-NonInteractive", "-Command", r#"
+            $ErrorActionPreference = 'Stop'
+            Add-Type -AssemblyName System.Security
+            $bytes = [byte[]]($env:NATIVEKIT_SAMPLE -split ',')
+            $purpose = [byte[]](0,127,255,3)
+            $scope = [Security.Cryptography.DataProtectionScope]::CurrentUser
+            $clear = [Security.Cryptography.ProtectedData]::Unprotect($bytes, $purpose, $scope)
+            if ($clear.Length -ne 32 -or ($clear -ne 23).Count) { throw 'unexpected data' }
+            $other = [Security.Cryptography.ProtectedData]::Protect([byte[]](99,0,61), $purpose, $scope)
+            [Console]::Write($other -join ',')
+        "#])
+        .env("NATIVEKIT_SAMPLE", protected.iter().map(u8::to_string).collect::<Vec<_>>().join(","))
+        .output().unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let bytes: Vec<u8> = std::str::from_utf8(&result.stdout)
+        .unwrap()
+        .trim()
+        .split(',')
+        .map(|b| b.parse().unwrap())
+        .collect();
+    assert_eq!(
+        open(&context, &bytes, LIMITS).unwrap().as_bytes(),
+        &[99, 0, 61]
+    );
+}
+
 #[cfg(windows)]
 #[test]
 fn user_protection_is_context_bound_bounded_and_redacted() {
