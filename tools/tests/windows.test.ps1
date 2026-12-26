@@ -6,12 +6,14 @@ if (-not $IsWindows) { throw 'This test requires Windows' }
 
 function Assert-ProbeResult($Result, [string] $Code) {
     $status = if ($Code -eq 'ok') { 'passed' } else { 'failed' }
-    if ($Result.status -cne $status -or $Result.code -cne $Code) {
+    if ($Result -isnot [Collections.IDictionary] -or $Result.Count -ne 2 -or
+        $Result.status -cne $status -or $Result.code -cne $Code) {
         throw "Expected $status/$Code, got $($Result.status)/$($Result.code)"
     }
     $json = ConvertTo-NativeReceipt -Build 'build.12' -Id 'sample' -Result $Result
     $receipt = $json | ConvertFrom-Json
-    if ($receipt.schema -cne 'nativekit.receipt/v1' -or $receipt.kind -cne 'acceptance' -or
+    if (@($receipt.PSObject.Properties.Name).Count -ne 6 -or
+        $receipt.schema -cne 'nativekit.receipt/v1' -or $receipt.kind -cne 'acceptance' -or
         $receipt.build -cne 'build.12' -or $receipt.id -cne 'sample' -or
         $receipt.status -cne $status -or $receipt.code -cne $Code) {
         throw 'Receipt and native result disagree'
@@ -80,10 +82,36 @@ try {
     }
     Assert-ProbeResult (Wait-NativeWindow -Target $parentTarget -TimeoutMs 1000) 'process_exited'
     $targets = @($parentTarget, $childTarget)
+    $pair = @{ Targets = $targets; TimeoutMs = 300 }
+    $single = @{ Targets = $childTarget; TimeoutMs = 300 }
     Assert-ProbeResult (Wait-NativeExit -Targets @() -TimeoutMs 300) 'invalid_input'
     Assert-ProbeResult (Wait-NativeExit -Targets $targets -TimeoutMs 300) 'timeout'
+
+    # Neither a matching STILL_ACTIVE value nor the first target's mismatch
+    # can produce a verdict while the second target is still alive.
+    Assert-ProbeResult (Wait-NativeExit @single -ExpectedExitCodes 259) 'timeout'
+    Assert-ProbeResult (Wait-NativeExit @pair -ExpectedExitCodes @(1, 259)) 'timeout'
+    Assert-ProbeResult (Wait-NativeExit @pair -ExpectedExitCodes 0) 'invalid_input'
+    Assert-ProbeResult (Wait-NativeExit @pair -ExpectedExitCodes @(0, $null)) 'invalid_input'
+    Assert-ProbeResult (Wait-NativeExit @pair -ExpectedExitCodes @(0, 259, 0)) 'invalid_input'
+    Assert-ProbeResult (Wait-NativeExit @single -ExpectedExitCodes @()) 'invalid_input'
+    Assert-ProbeResult (Wait-NativeExit @single -ExpectedExitCodes (,[int[]]@(259))) 'invalid_input'
+    Assert-ProbeResult (Wait-NativeExit @single -ExpectedExitCodes ([int[,]]::new(1, 1))) 'invalid_input'
+    foreach ($badCode in $null, $false, '259', 259.0, 259.5, [decimal]259, -1, 4294967296L, [uint64]::MaxValue) {
+        Assert-ProbeResult (Wait-NativeExit @single -ExpectedExitCodes $badCode) 'invalid_input'
+    }
+
     [void] $release.Set()
+    Assert-ProbeResult (Wait-NativeExit -Targets $targets -TimeoutMs 10000 -ExpectedExitCodes @(0, 259)) 'ok'
     Assert-ProbeResult (Wait-NativeExit -Targets $targets -TimeoutMs 10000) 'ok'
+    Assert-ProbeResult (Wait-NativeExit @single -ExpectedExitCodes 259) 'ok'
+    Assert-ProbeResult (Wait-NativeExit @pair -ExpectedExitCodes ([uint32[]]@(0, 259))) 'ok'
+    $reverse = @{ Targets = @($childTarget, $parentTarget); TimeoutMs = 300 }
+    Assert-ProbeResult (Wait-NativeExit @reverse -ExpectedExitCodes @([uint64]259, [byte]0)) 'ok'
+    Assert-ProbeResult (Wait-NativeExit @single -ExpectedExitCodes 0) 'exit_code_mismatch'
+    Assert-ProbeResult (Wait-NativeExit @pair -ExpectedExitCodes @(259, 0)) 'exit_code_mismatch'
+    Assert-ProbeResult (Wait-NativeExit @pair -ExpectedExitCodes @(0, 23)) 'exit_code_mismatch'
+    Assert-ProbeResult (Wait-NativeExit @single -ExpectedExitCodes ([uint32]::MaxValue)) 'exit_code_mismatch'
 } finally {
     [void] $release.Set()
     try {
@@ -91,8 +119,8 @@ try {
             $app.Kill()
             if (-not $app.WaitForExit(5000)) { throw 'Window fixture cleanup timed out' }
         }
-        if ($child -and (-not $child.WaitForExit(10000) -or $child.ExitCode -ne 0)) {
-            throw 'The child fixture did not exit cleanly'
+        if ($child -and (-not $child.WaitForExit(10000) -or $child.ExitCode -ne 259)) {
+            throw 'The child fixture did not return its expected exit code'
         }
     } finally {
         if ($childTarget) { $childTarget.Dispose() }
@@ -102,4 +130,4 @@ try {
         $release.Dispose()
     }
 }
-Write-Host 'Verified redacted receipts, executable identity, hidden, busy and responsive windows, and parent and child exits.'
+Write-Host 'Verified redacted receipts, executable identity, hidden, busy and responsive windows, and ordered process exit codes.'

@@ -68,9 +68,10 @@ namespace NativeKit.Acceptance
         private static int Remaining(Stopwatch clock, int timeoutMs) =>
             (int)Math.Max(0L, timeoutMs - clock.ElapsedMilliseconds);
 
-        public static string WaitExit(NativeTarget[] targets, int timeoutMs)
+        public static string WaitExit(NativeTarget[] targets, int timeoutMs, uint[] expectedExitCodes = null)
         {
-            if (targets == null || targets.Length == 0 || timeoutMs <= 0)
+            if (targets == null || targets.Length == 0 || timeoutMs <= 0 ||
+                (expectedExitCodes != null && expectedExitCodes.Length != targets.Length))
                 return "invalid_input";
             foreach (var target in targets)
                 if (target == null || target.process.IsClosed) return "invalid_input";
@@ -83,7 +84,17 @@ namespace NativeKit.Acceptance
                 int left = Remaining(clock, timeoutMs);
                 if (left == 0 || !Exited(target.process, left)) return "timeout";
             }
-            return "ok";
+            if (expectedExitCodes == null) return "ok";
+
+            // Only query signaled handles. A terminated process can legitimately
+            // return 259, the same DWORD as STILL_ACTIVE on a running process.
+            bool mismatch = false;
+            for (int i = 0; i < targets.Length; i++)
+            {
+                if (!GetExitCodeProcess(targets[i].process, out uint actual)) return "probe_failed";
+                mismatch |= actual != expectedExitCodes[i];
+            }
+            return mismatch ? "exit_code_mismatch" : "ok";
         }
 
         public string WaitWindow(int timeoutMs, int stableSamples)
@@ -175,6 +186,8 @@ namespace NativeKit.Acceptance
             SafeProcessHandle process, int flags, StringBuilder path, ref int size);
         [DllImport("kernel32.dll")]
         private static extern uint WaitForSingleObject(SafeProcessHandle process, int milliseconds);
+        [DllImport("kernel32.dll")]
+        private static extern bool GetExitCodeProcess(SafeProcessHandle process, out uint exitCode);
         [DllImport("user32.dll")]
         private static extern bool EnumWindows(WindowCallback callback, IntPtr context);
         [DllImport("user32.dll")]

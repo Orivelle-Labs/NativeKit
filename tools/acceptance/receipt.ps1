@@ -42,7 +42,7 @@ function ConvertTo-NativeReceipt {
             $receipt.status = 'passed'
             $receipt.code = 'ok'
         } elseif ($Result['status'] -ceq 'failed' -and
-            $Result['code'] -cin 'timeout', 'process_exited', 'probe_failed', 'invalid_input') {
+            $Result['code'] -cin 'timeout', 'process_exited', 'probe_failed', 'invalid_input', 'exit_code_mismatch') {
             $receipt.code = $Result['code']
         }
     }
