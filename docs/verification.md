@@ -31,15 +31,19 @@ node tools/artifacts/cli.mjs verify build.42 delivered manifest.json > receipt.j
 
 - 清单包含相对路径、字节数、SHA-256 及声明的 PE 信息。校验要求构建标识和目录内容一致。缺件、多余文件或目录、链接、同名冲突、字节变化都将失败。打包器若修改了文件，调用方需先验证并准备预期的最终字节。
 - [PE 检查](../tools/artifacts/pe.mjs)按文件读取有限的头部字段，识别 `x86`、`x64`、`arm64` 和 `gui`、`console`，核对 PE32 或 PE32+ 格式。它不执行文件，也不保证系统能加载文件。
-- 使用可信父目录下、核对时没有并发改动的本地目录。路径使用 NFC 和 `/`，区分大小写，禁止仅大小写不同的名称、设备名和 `..`。单个路径最多 32 层、1024 字节。每份规则允许 1 至 4096 个文件。CLI 输入为不超过 8 MiB 的 UTF-8 JSON。
+- 使用可信父目录下、核对时没有并发改动的本地目录。路径使用 NFC 和 `/`，区分大小写，禁止设备名和 `..`。单个路径最多 32 层、1024 字节。每份规则允许 1 至 4096 个文件。CLI 输入为不超过 8 MiB 的 UTF-8 JSON。
+- 为避免跨平台重名，文件和每一级父目录都按 JavaScript 的 `toLowerCase().toUpperCase().normalize('NFC')` 比较。不同路径得到相同结果时拒绝整份清单，例如同一目录下的 `straße` 和 `STRAẞE`。该规则只用于预检冲突，核对磁盘时仍要求实际名称转为 NFC 后与清单精确一致。目标文件系统可能另有限制。
 - Node 调用方可直接导入 [`snapshot(directory, plan, build)` 和 `verify(directory, manifest, build)`](../tools/artifacts/manifest.mjs)。前者在失败时抛出带 `code` 的错误，后者始终返回检查回执。两者都是异步函数。
 
 ## 观察 Windows 进程
 
-由测试程序启动应用并提供进程 ID、预期的绝对路径和构建标识。以下示例中 `$app`、`$child` 是测试程序启动的两个进程，`$appPath`、`$childPath` 来自预期的安装布局。示例使用上一步核对过的安装包，首次写入时覆盖旧回执。并行测试应使用各自的输出文件。
+由测试程序启动应用并提供进程 ID、预期的绝对路径和构建标识。以下示例中 `$app`、`$child` 是测试程序启动的两个进程，`$appPath`、`$childPath` 来自预期的安装布局。示例使用上一步核对过的安装包。切换工具版本时请启动新的 `pwsh` 进程，以免复用先前加载的 C# 类型。
+
+每次运行都应使用独立的证据目录或文件名。下例在绑定进程之前分配新的回执路径。即使本次测试在写入第一条回执前失败，也不会读到上一次的结果。
 
 ```powershell
 $ErrorActionPreference = 'Stop'
+$checksPath = Join-Path $PWD ("checks-{0}.jsonl" -f [Guid]::NewGuid().ToString('N'))
 . ./tools/acceptance/windows.ps1
 . ./tools/acceptance/receipt.ps1
 
@@ -54,14 +58,14 @@ try {
     $worker = Open-NativeTarget -ProcessId $child.Id -Executable $childPath
     $ready = Wait-NativeWindow -Target $main -TimeoutMs 10000 -StableSamples 3
     ConvertTo-NativeReceipt @evidence -Id 'window' -Result $ready |
-        Set-Content -LiteralPath ./checks.jsonl -Encoding utf8
+        Set-Content -LiteralPath $checksPath -Encoding utf8
     if ($ready.status -ne 'passed') { throw 'Window check failed' }
 
     # 示例应用关闭主窗口即退出。其他应用可换成自己的退出操作。
     if (-not $app.CloseMainWindow()) { throw 'Could not request a normal exit' }
     $exit = Wait-NativeExit -Targets @($main, $worker) -TimeoutMs 10000 -ExpectedExitCodes @(0, 0)
     ConvertTo-NativeReceipt @evidence -Id 'shutdown' -Result $exit |
-        Add-Content -LiteralPath ./checks.jsonl -Encoding utf8
+        Add-Content -LiteralPath $checksPath -Encoding utf8
     if ($exit.status -ne 'passed') { throw 'Exit check failed' }
 } finally {
     if ($worker) { $worker.Dispose() }
@@ -91,13 +95,14 @@ try {
 
 ## 核对同一个文件的多项检查
 
-从测试计划给出构建标识、文件 ID 和全部必需检查项。保留可信的文件验证回执作为摘要基准。以下命令要求 `window` 和 `shutdown` 各通过一次。
+从测试计划给出构建标识、文件 ID 和全部必需检查项。保留可信的文件验证回执作为摘要基准。在上一步成功后，使用同一次运行的 `$checksPath`。以下命令要求 `window` 和 `shutdown` 各通过一次。
 
-```sh
-node tools/acceptance/cli.mjs build.42 setup receipt.json checks.jsonl window shutdown
+```powershell
+node tools/acceptance/cli.mjs build.42 setup receipt.json $checksPath window shutdown
+if ($LASTEXITCODE -ne 0) { throw 'Receipt verification failed' }
 ```
 
-- [汇总工具](../tools/acceptance/cli.mjs)输出一条 JSON，成功退出码为 0，失败为 1。输入使用工具生成的 UTF-8 JSON，每个文件最多 8 MiB。`checks.jsonl` 每行一条已关联文件的回执，共 1 至 4096 条。保留原始字符串和整数写法，重复键、空行或无效编码会失败。
+- [汇总工具](../tools/acceptance/cli.mjs)输出一条 JSON，成功退出码为 0，失败为 1。输入使用工具生成的 UTF-8 JSON，每个文件最多 8 MiB。JSONL 文件每行一条已关联文件的回执，共 1 至 4096 条。保留原始字符串和整数写法，重复键、空行或无效编码会失败。
 - 检查项可乱序到达。缺失、重复、多余、失败、未关联文件，或构建、文件 ID、SHA-256 任一不一致都会失败。不同阶段重复执行的检查使用不同 ID，例如 `before.reopen` 和 `after.reopen`。每个文件分别汇总。
 - Node 调用方可直接使用 [`verifyReceipts({ build, artifactId, checks }, artifacts, observations)`](../tools/acceptance/receipts.mjs)。`checks` 是预先指定的 ID 数组，`artifacts` 是文件验证回执，`observations` 是单项回执对象数组。
 
