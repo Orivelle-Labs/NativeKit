@@ -60,6 +60,12 @@ fn windows_current_user_records_interoperate_without_an_envelope() {
     let context = [0u8, 127, 255, 3];
     let message = [23u8; 32];
     let protected = seal(&context, &message, LIMITS).unwrap();
+    if std::env::var("NATIVEKIT_USER_FIXTURE").as_deref() == Ok("true") {
+        // The hosted Windows job checks only this synthetic record under a
+        // second local identity. Cargo tests never provision OS accounts.
+        let target = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target");
+        std::fs::write(target.join("nativekit-scope.bin"), &protected).unwrap();
+    }
     let shell = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
         .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
     let result = Command::new(shell)

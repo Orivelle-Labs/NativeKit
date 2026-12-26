@@ -5,6 +5,11 @@ on:
     branches: [main, 'feature/**', 'fix/**']
   pull_request:
   workflow_dispatch:
+    inputs:
+      check_user_scope:
+        description: "Verify DPAPI isolation by creating and removing one temporary standard user on a hosted Windows VM"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -56,7 +61,16 @@ jobs:
               esac
             done
       - name: Run native tests and examples
+        env:
+          NATIVEKIT_USER_FIXTURE: ${{ runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.check_user_scope && github.repository == 'Orivelle-Labs/NativeKit' }}
         run: cargo test --locked --all-features
+      - name: Check DPAPI isolation on a disposable Windows VM
+        if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.check_user_scope && github.repository == 'Orivelle-Labs/NativeKit'
+        timeout-minutes: 3
+        shell: powershell
+        env:
+          NATIVEKIT_USER_FIXTURE: ${{ inputs.check_user_scope }}
+        run: ./.github/tests/user-scope.ps1
       - name: Check public documentation
         run: cargo doc --locked --no-deps --all-features
       - name: Check formatting and lints

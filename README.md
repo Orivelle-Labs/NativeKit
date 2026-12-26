@@ -68,6 +68,8 @@ cargo doc --locked --all-features --no-deps --open
 
 [原生测试](.github/workflows/test.yml)分别检查功能开关、运行时依赖、兼容性和文档示例。测试在项目的 `target/` 内创建临时文件。Windows 互操作测试使用系统自带的 Windows PowerShell 和合成数据。库本身不启动 PowerShell。
 
+跨账户检查默认关闭。仅在本仓库手动运行 **Native tests** 并勾选 `check_user_scope` 时，一次性 GitHub 托管 Windows 虚拟机会创建一个临时普通账户。检查先确认两个账户各自的 DPAPI 可用，再确认第二个账户无法读取第一个账户的合成记录，最后删除临时账户。常规推送、拉取请求和本地 Cargo 测试均不创建账户。
+
 ## 许可
 
 [Apache License 2.0](LICENSE) · [NOTICE](NOTICE)
