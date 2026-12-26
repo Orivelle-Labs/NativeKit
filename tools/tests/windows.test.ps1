@@ -18,12 +18,11 @@ function Assert-ProbeResult($Result, [string] $Code) {
     }
 }
 
-$digest = 'ab' * 32
 $bad = @{status = 'passed'; code = 'timeout'; extra = 'never-serialize'}
-$json = ConvertTo-NativeReceipt -Build 'ci' -Id 'test' -Result $bad -ArtifactSha256 $digest
+$json = ConvertTo-NativeReceipt -Build 'ci' -Id 'test' -Result $bad
 $receipt = $json | ConvertFrom-Json
 if ($json.Contains('never-serialize') -or $receipt.status -cne 'failed' -or
-    $receipt.code -cne 'invalid_input' -or $receipt.artifactSha256 -cne $digest) {
+    $receipt.code -cne 'invalid_input') {
     throw 'Invalid receipts must fail closed and omit extra fields'
 }
 

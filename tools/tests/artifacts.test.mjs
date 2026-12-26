@@ -151,6 +151,24 @@ test('CLI emits one JSON document, never runs the input, and returns nonzero on 
   failed(invoke('snapshot', staged, 1), 'io_error');
 });
 
+// Pass a real verification result through the other runtime as JSON on stdin.
+if (process.platform === 'win32') {
+  test('binds a native observation to only the selected file in the same successful build', async t => {
+    const { delivered, manifest } = await example(t);
+    const checked = await verify(delivered, manifest, build);
+    const script = fileURLToPath(new URL('./fixtures/receipt.ps1', import.meta.url));
+    const run = spawnSync('pwsh.exe', ['-NoProfile', '-NonInteractive', '-File', script], {
+      encoding: 'utf8', input: JSON.stringify(checked), timeout: 30000,
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(JSON.parse(run.stdout), {
+      schema: 'nativekit.receipt/v1', kind: 'acceptance', build, id: 'window',
+      status: 'failed', code: 'timeout', artifactId: 'setup',
+      artifactSha256: manifest.files[0].sha256,
+    });
+  });
+}
+
 // Inspect existing system binaries read-only. These examples are never launched.
 if (process.platform === 'win32' && process.arch === 'x64') {
   test('recognizes actual x64 and x86 Windows executables', async () => {
