@@ -1,6 +1,6 @@
 # 文件清单验证与 Windows 原生验收
 
-两套工具可以独立运行。文件验证需要 Node.js 22 或更高版本，支持 macOS、Linux 和 Windows。窗口和进程检查需要 Windows 桌面会话及 PowerShell 7。均使用内置模块。
+两套工具可以独立运行。文件验证和回执汇总需要 Node.js 22 或更高版本，支持 macOS、Linux 和 Windows。窗口和进程检查需要 Windows 桌面会话及 PowerShell 7。均使用内置模块。
 
 ## 核对交付目录
 
@@ -36,24 +36,32 @@ node tools/artifacts/cli.mjs verify build.42 delivered manifest.json > receipt.j
 
 ## 观察 Windows 进程
 
-由测试程序启动应用并提供进程 ID、预期的绝对路径和构建标识。以下示例中 `$app`、`$child` 是测试程序启动的两个进程，`$appPath`、`$childPath` 来自预期的安装布局。先绑定实例，再由测试程序按自己的方式请求应用退出。
+由测试程序启动应用并提供进程 ID、预期的绝对路径和构建标识。以下示例中 `$app`、`$child` 是测试程序启动的两个进程，`$appPath`、`$childPath` 来自预期的安装布局。示例使用上一步核对过的安装包，首次写入时覆盖旧回执。并行测试应使用各自的输出文件。
 
 ```powershell
+$ErrorActionPreference = 'Stop'
 . ./tools/acceptance/windows.ps1
 . ./tools/acceptance/receipt.ps1
 
+$evidence = @{
+    Build = 'build.42'
+    Artifacts = Get-Content -LiteralPath ./receipt.json -Raw | ConvertFrom-Json
+    ArtifactId = 'setup'
+}
 $main = $worker = $null
 try {
     $main = Open-NativeTarget -ProcessId $app.Id -Executable $appPath
     $worker = Open-NativeTarget -ProcessId $child.Id -Executable $childPath
     $ready = Wait-NativeWindow -Target $main -TimeoutMs 10000 -StableSamples 3
-    ConvertTo-NativeReceipt -Build 'build.42' -Id 'window' -Result $ready
+    ConvertTo-NativeReceipt @evidence -Id 'window' -Result $ready |
+        Set-Content -LiteralPath ./checks.jsonl -Encoding utf8
     if ($ready.status -ne 'passed') { throw 'Window check failed' }
 
     # 示例应用关闭主窗口即退出。其他应用可换成自己的退出操作。
     if (-not $app.CloseMainWindow()) { throw 'Could not request a normal exit' }
-    $exit = Wait-NativeExit -Targets @($main, $worker) -TimeoutMs 10000
-    ConvertTo-NativeReceipt -Build 'build.42' -Id 'shutdown' -Result $exit
+    $exit = Wait-NativeExit -Targets @($main, $worker) -TimeoutMs 10000 -ExpectedExitCodes @(0, 0)
+    ConvertTo-NativeReceipt @evidence -Id 'shutdown' -Result $exit |
+        Add-Content -LiteralPath ./checks.jsonl -Encoding utf8
     if ($exit.status -ne 'passed') { throw 'Exit check failed' }
 } finally {
     if ($worker) { $worker.Dispose() }
@@ -64,7 +72,8 @@ try {
 [进程目标](../tools/acceptance/windows.ps1)按 PID 和路径核对并持有句柄。绑定失败会抛出异常。`Dispose()` 只释放句柄。工具不启动或终止目标，不模拟鼠标操作，也不自动追踪后代。
 
 - `Wait-NativeWindow` 要求同一顶层窗口连续通过采样，默认两次。窗口需与显示器相交、未隐藏或最小化，并在时限内响应 `WM_NULL`。检查不读取窗口标题或内容。产品仍需自行确认页面、托盘操作和业务状态。
-- `Wait-NativeExit` 在同一超时预算内等待所有显式目标退出。退出码、未传入的子进程及服务清理需要分别核对。
+- `Wait-NativeExit` 共用一个超时预算。省略 `-ExpectedExitCodes` 时只等待所有显式目标退出。传入时，每个目标按顺序对应一个 0 至 4294967295 的整数。单个目标可直接传 `-ExpectedExitCodes 23` 来验证预期失败。参数个数或类型不符返回 `invalid_input`。
+- 全部目标退出后才通过原进程句柄核对退出码。超时返回 `timeout`，读取失败返回 `probe_failed`，退出码不符返回 `exit_code_mismatch`。结果只含状态和错误标识。未传入的子进程及服务清理由调用方核对。
 
 ## 读取回执
 
@@ -73,17 +82,25 @@ try {
 | `kind` | 回执内容 | 常见失败码 |
 | --- | --- | --- |
 | `artifacts` | 成功时返回 `files`，逐项记录 ID、长度、摘要和已核对的 PE 信息。失败时可包含对应的 `id` | `build_mismatch`、`inventory_mismatch`、`unsafe_entry`、`role_mismatch`、`digest_mismatch` |
-| `acceptance` | [回执函数](../tools/acceptance/receipt.ps1)每次输出一行 JSON，记录检查项 `id` 与结果 | `timeout`、`process_exited`、`probe_failed`、`invalid_input` |
+| `acceptance` | [回执函数](../tools/acceptance/receipt.ps1)每次输出一行 JSON，记录检查项 `id` 与结果 | `timeout`、`process_exited`、`probe_failed`、`exit_code_mismatch`、`invalid_input` |
+| `summary` | 成功时返回构建、文件 ID、摘要及声明的检查项列表。失败时不输出部分结果 | `build_mismatch`、`artifact_mismatch`、`digest_mismatch`、`checks_mismatch`、`check_failed` |
 
 构建、文件和检查项 ID 使用 1 至 128 个 ASCII 字母、数字、点、下划线、加号或连字符，首字符为字母或数字。只填公开标识。回执不含文件路径、进程参数或窗口正文。
 
-要关联上面的安装包，将窗口示例中的第一条 `ConvertTo-NativeReceipt` 调用替换为以下两行。
+单独观察进程时可用 `ConvertTo-NativeReceipt -Build 'build.42' -Id 'window' -Result $ready`。上例额外传入 `Artifacts` 和 `ArtifactId`，要求同一构建的文件验证通过，并且只匹配一个文件 ID。结果附带 `artifactId` 和 `artifactSha256`，检查失败仍会生成失败回执。
 
-```powershell
-$verified = Get-Content -LiteralPath ./receipt.json -Raw | ConvertFrom-Json
-ConvertTo-NativeReceipt -Build 'build.42' -Id 'window' -Result $ready -Artifacts $verified -ArtifactId 'setup'
+## 核对同一个文件的多项检查
+
+从测试计划给出构建标识、文件 ID 和全部必需检查项。保留可信的文件验证回执作为摘要基准。以下命令要求 `window` 和 `shutdown` 各通过一次。
+
+```sh
+node tools/acceptance/cli.mjs build.42 setup receipt.json checks.jsonl window shutdown
 ```
 
-关联要求同一构建的文件验证通过，并且只匹配一个文件 ID。结果附带 `artifactId` 和 `artifactSha256`。窗口检查失败仍会生成失败回执。调用方负责保证回执来源可信，并记录实际使用该安装包的过程。仅关联摘要无法证明已经安装或验签。
+- [汇总工具](../tools/acceptance/cli.mjs)输出一条 JSON，成功退出码为 0，失败为 1。输入使用工具生成的 UTF-8 JSON，每个文件最多 8 MiB。`checks.jsonl` 每行一条已关联文件的回执，共 1 至 4096 条。保留原始字符串和整数写法，重复键、空行或无效编码会失败。
+- 检查项可乱序到达。缺失、重复、多余、失败、未关联文件，或构建、文件 ID、SHA-256 任一不一致都会失败。不同阶段重复执行的检查使用不同 ID，例如 `before.reopen` 和 `after.reopen`。每个文件分别汇总。
+- Node 调用方可直接使用 [`verifyReceipts({ build, artifactId, checks }, artifacts, observations)`](../tools/acceptance/receipts.mjs)。`checks` 是预先指定的 ID 数组，`artifacts` 是文件验证回执，`observations` 是单项回执对象数组。
+
+调用方负责保证回执来源可信，使用本次运行的证据，并记录实际使用该文件的过程。汇总只核对回执的一致性，无法单独证明安装、验签或检查的执行顺序。
 
 运行文件验证测试可用 `node --test tools/tests/*.test.mjs`，Windows 上的跨工具测试还需要 PowerShell 7。运行 `pwsh -NoProfile -NonInteractive -File ./tools/tests/windows.test.ps1` 可验证[独立窗口和子进程样例](../tools/tests/windows.test.ps1)。
