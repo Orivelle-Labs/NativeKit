@@ -16,14 +16,18 @@ NativeKit 是一个按需启用的跨平台 Rust 原生应用基础库。桌面�
 
 `geometry` 和 `locking` 可一起使用，仍然没有第三方依赖。`filesystem` 在 macOS 和 Linux 上只引入 `libc`，在 Windows 上使用 `windows-sys`。`protection` 使用 `zeroize`，在 Windows 上复用同一套系统绑定。
 
+构建和测试阶段可单独使用[文件清单验证与 Windows 原生验收工具](docs/verification.md)，检查交付文件是否与构建一致、窗口能否响应、指定进程是否已退出。这些工具无需安装第三方包，也不会被链接进应用。
+
 ## 从一个功能开始
 
-通过 Git 引用 `orivelle-native`。目前没有发布 crates.io 包。应用应提交 `Cargo.lock`，需要固定实现时可用 `rev` 指定已验证的提交。
+通过 Git 引用 `orivelle-native`。下例供开发试用，应用应提交 `Cargo.lock`。复现某次开发构建时可用 `rev` 固定已验证的提交。
 
 ```toml
 [dependencies]
 orivelle-native = { git = "https://github.com/Orivelle-Labs/NativeKit", default-features = false, features = ["geometry"] }
 ```
+
+**版本约定**　稳定基线采用通过验收的 `vX.Y.Z` Git Tag。已有标签保持原指向，修复使用新版本。正式接入时用 [Cargo 的 `tag` 参数](https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html#choice-of-commit)选择具体标签，工具也取自同一标签。目前尚未打版本标签或发布 crates.io 包。
 
 下面的示例让面板从图标上方展开，并在右侧保留 8 像素边距。
 
