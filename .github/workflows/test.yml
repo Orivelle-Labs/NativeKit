@@ -42,6 +42,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Verify file inventories, executable roles and JSON receipts
+        if: matrix.rust == '1.97.1'
+        run: |
+          node --version
+          node --test tools/tests/*.test.mjs
+      - name: Observe a synthetic Windows application and its child
+        if: runner.os == 'Windows'
+        timeout-minutes: 3
+        shell: pwsh
+        run: ./tools/tests/windows.test.ps1
       - name: Select Rust
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy --no-self-update
       - name: Check independent features and dependency budgets
