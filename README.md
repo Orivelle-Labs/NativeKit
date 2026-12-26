@@ -20,11 +20,11 @@ NativeKit 是一个按需启用的跨平台 Rust 原生应用基础库。桌面�
 
 ## 从一个功能开始
 
-NativeKit 通过 Git 分发，`orivelle-native` 不发布到 crates.io。下例供开发试用，仅启用几何定位。复现已验证的开发构建时可用 `rev` 固定完整提交号。应用应提交 `Cargo.lock`。
+NativeKit 通过 Git 分发，`orivelle-native` 不发布到 crates.io。下例固定到首个稳定版 [v1.0.0](https://github.com/Orivelle-Labs/NativeKit/releases/tag/v1.0.0)，仅启用几何定位。应用应提交 `Cargo.lock`。
 
 ```toml
 [dependencies]
-orivelle-native = { git = "https://github.com/Orivelle-Labs/NativeKit", default-features = false, features = ["geometry"] }
+orivelle-native = { git = "https://github.com/Orivelle-Labs/NativeKit", tag = "v1.0.0", default-features = false, features = ["geometry"] }
 ```
 
 下面的示例让面板从图标上方展开，并在右侧保留 8 像素边距。
@@ -51,16 +51,11 @@ assert_eq!(panel.rect, Rect::new(1546., 586., 366., 438.));
 
 ## 版本与兼容性
 
-正式接入时，从[版本标签](https://github.com/Orivelle-Labs/NativeKit/tags)选择通过验收的 `vX.Y.Z`，用 [Cargo 的 `tag` 参数](https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html#choice-of-commit)固定版本，验收工具也取自同一标签。以下示例仅在 `v0.1.0` 标签创建后可用。
+从[发布记录](https://github.com/Orivelle-Labs/NativeKit/releases)选择 `vX.Y.Z`，用 [Cargo 的 `tag` 参数](https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html#choice-of-commit)固定版本。验收工具也取自同一标签。复现开发构建时可改用 `rev` 固定完整提交号。
 
-```toml
-[dependencies]
-orivelle-native = { git = "https://github.com/Orivelle-Labs/NativeKit", tag = "v0.1.0", default-features = false, features = ["geometry"] }
-```
-
-- 已有标签保持原指向。修复使用新的补丁版本，具体变化见[变更记录](CHANGELOG.md)。
-- `0.1.x` 保持 Rust 公开 API、Cargo 功能名、PowerShell 参数、命令行参数和退出码语义兼容。破坏性调整留到 `0.2.0`。
-- `nativekit.plan/v1`、`nativekit.manifest/v1` 和 `nativekit.receipt/v1` 分别标识文件规则、清单和回执。`0.1.x` 保持这些格式兼容。验证器会拒绝未知字段，需要改变字段集合时应使用新的 `schema` 标识。
+- 已有标签保持原指向。兼容性修复递增补丁版本，向后兼容的新功能递增次版本，具体变化见[变更记录](CHANGELOG.md)。
+- `1.x` 保持 Rust 公开 API、Cargo 功能名、文档中的 Node.js 接口、PowerShell 参数、命令行参数和退出码语义向后兼容。破坏性调整需要新的主版本。
+- `nativekit.plan/v1`、`nativekit.manifest/v1` 和 `nativekit.receipt/v1` 分别标识文件规则、清单和回执。`1.x` 继续支持这些格式。验证器会拒绝未知字段，需要改变字段集合时应使用新的 `schema` 标识。
 
 ## 使用约定
 

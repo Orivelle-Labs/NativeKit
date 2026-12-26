@@ -2,7 +2,9 @@
 
 可用版本以 [Git 标签](https://github.com/Orivelle-Labs/NativeKit/tags)为准。Rust 库和验收工具共用版本号。
 
-## v0.1.0 首版范围
+## [v1.0.0](https://github.com/Orivelle-Labs/NativeKit/releases/tag/v1.0.0) · 2026-12-26
+
+首个稳定版本，通过 Git 标签 `v1.0.0` 分发。
 
 - **Rust 库**　最低支持 Rust 1.89。默认不启用功能，应用可按需选择 `geometry`、`locking`、`filesystem` 和 `protection`。
 - **定位与互斥**　支持锚点定位、工作区约束和像素取整，提供跨进程非阻塞共享锁与独占锁。两项功能均无第三方依赖。
